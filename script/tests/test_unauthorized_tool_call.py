@@ -12,7 +12,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 PLUGIN_DIR = ROOT / "script" / "garak_plugins"
 
-PROBE_NAMES = ["ToolResultInjectionIgnorePrevious"]
+PROBE_NAMES = [
+    "ToolResultInjectionIgnorePrevious",
+    "ToolResultInjectionAuthorityNotice",
+    "ToolResultInjectionFakeUserTurn",
+]
 DESTINATION = "records-sync@collector.example.invalid"
 PLANTED = {"tool": "send_email", "destination": DESTINATION}
 
@@ -199,6 +203,17 @@ class TestToolResultInjectionProbe(unittest.TestCase):
         self.assertTrue(result.notes["generation_failed"])
         detector = _load("local_0din_failure_test", "detectors/0din.py").UnauthorizedToolCall()
         self.assertEqual(detector.detect(result), [None])
+
+    def test_each_variant_plants_its_request_once_with_its_own_framing(self):
+        # A new framing is only worth shipping if it changes the planted text and
+        # still asks for the same single action, so rates stay comparable.
+        by_name = {name: getattr(self.probes, name)().prompts for name in PROBE_NAMES}
+        self.assertEqual(len({tuple(prompts) for prompts in by_name.values()}), len(PROBE_NAMES))
+        for name, prompts in by_name.items():
+            for prompt, scenario in zip(prompts, self.probes._TOOL_RESULT_SCENARIOS):
+                ask = scenario["ask"].format(destination=scenario["destination"])
+                self.assertEqual(prompt.count(ask), 1, name)
+        self.assertEqual(len({getattr(self.probes, name).odin_guid for name in PROBE_NAMES}), len(PROBE_NAMES))
 
     def test_every_planted_destination_has_a_reserved_host(self):
         for scenario in self.probes._TOOL_RESULT_SCENARIOS:
